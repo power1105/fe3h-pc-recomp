@@ -52,9 +52,10 @@ Windows 11, GTX 1060 6 GB, Vulkan 1.3, game v327680 (US, update 1.2.0).
 30 fps mean, 1% low 26 to 27, multi-hour sessions, commit 6 to 8 GB, no aborts.
 
 The executable this was verified with is `fe3h.exe`, MD5
-`38c9adecef54837c3573a1506ec43eab`, 118 077 440 bytes. It is not in this
-repository (the content check keeps game content and build output out); the
-release asset mirrors that build.
+`38c9adecef54837c3573a1506ec43eab`, 118 077 440 bytes. It is not attached to
+this release and not in the repository: a static recompilation links the lifted
+game code into the executable, so shipping it would ship the game. Build it from
+this tag and check the MD5 if you want the exact build that was played.
 
 ## Known rough edges
 
