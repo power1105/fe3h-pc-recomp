@@ -14,6 +14,10 @@ the record of what was found.
 The game boots to its title screen, its menus work, and a new game runs through the opening movie into the first
 chapter, with music, voices and sound effects, and the first battle plays. Nothing further in has been tried.
 
+This fork goes further: on the branch in [#4](https://github.com/jaigner-hub/fe3h-pc-recomp/pull/4), Azure Moon was
+played from the prologue to the credits, warp transfers and auxillary battles included.
+[docs/release-v0.2.0-fe3h-plus.md](docs/release-v0.2.0-fe3h-plus.md) lists what had to be fixed to get there.
+
 Version 1.2.0, the final update, is the target. 1.1.1 still installs from its tables but is no longer tested.
 
 ## What you need
