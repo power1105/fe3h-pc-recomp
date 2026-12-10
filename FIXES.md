@@ -1,13 +1,14 @@
 # Fixes for Fire Emblem: Three Houses
 
-Five bugs found while playing FE3H through this runtime, plus the diagnostics that
+Six bugs found while playing FE3H through this runtime, plus the diagnostics that
 found them. Everything here was measured on the game's own build (v327680, US) on
 a GTX 1060 6 GB under Windows 11, at the game's fixed 30 fps.
 
 The commits apply on top of `47ef991`. The first four change nothing unless the
 settings listed at the end are set. The fifth is a generated-code patch applied
 by `tools/apply_warp_wait_fix.py` after `recomp/gen.py` and before
-`tools/build_game.py`.
+`tools/build_game.py`. The sixth is a workaround for the game's own cursor
+bookkeeping and is on by default.
 
 ## 1. Textures that sample through a format-reinterpreting view came out washed out
 
@@ -177,7 +178,45 @@ contains the unit/update calls again. Screenshots show the male unit appearing
 in the destination warp circle, the arrival effect, `PLAYER PHASE`, and then the
 normal battle map. No game-content files or settings are needed for the fix.
 
-## 6. Diagnostics
+## 6. The map cursor arrow stopped being drawn after closing an overlay page
+
+**Symptom.** On the battle map the tile cursor (the arrow plus the tile frame
+under it) disappears and does not come back. It never happens on its own: it
+happens after closing a full-screen overlay - the victory-conditions page, a
+unit's action menu, a support log - and from then on nothing restores it.
+
+**What restores it, and what does not.** Zooming in or out once (`+` / `-`) brings
+it back immediately. Moving the cursor with the stick, rotating the camera with
+the right stick, and selecting then cancelling a unit all leave it gone. Loading
+the same save again also restores it, which is why it looks random.
+
+**Cause.** The arrow is one guest-recorded draw: a 45-vertex triangle strip
+(primitive 5) with its own pipeline, in a pass of its own. When the overlay
+closes, the guest stops recording that pass; a frame dump taken while the arrow is
+gone has no trace of the pipeline at all, so this is not depth, culling, blending
+or a dropped replay command - the runtime is faithfully drawing what it is given,
+and it is given nothing. The game's cursor object is still alive (the same vertex
+buffer comes back, unchanged, on the next zoom), so what is missing is the
+"visible" state that the overlay transition clears and only a zoom change sets
+again.
+
+**Fix.** `FE3H_CURSOR_HEAL` (default on). `nvn_api_cmd.c` keeps a counter of the
+arrow's draws; `ov_input.c` samples it once per frame and, when the arrow has not
+been drawn for 2.5 s after at least 2 s of drawing, taps `+` for 120 ms, waits
+250 ms, then taps `-` for 120 ms - a net-zero zoom that makes the guest re-register
+the pass. It only fires while the player is idle (no buttons, both sticks near
+centre), gives up if the player takes over mid-nudge, and then waits 4 s before it
+may try again. One log line per nudge:
+
+```
+cursor heal: arrow gone 2517 ms after 8400 ms of drawing; tapping + then - (3)
+```
+
+**Cost.** A visible zoom nudge, about half a second, first time after each overlay
+page. `FE3H_CURSOR_HEAL=0` turns it off, at the price of pressing `+` (or `+` then
+`-`) yourself after every menu.
+
+## 7. Diagnostics
 
 Off unless asked for, and cheap:
 
@@ -215,6 +254,7 @@ sharpness = 35
 astc_bc = 1              # the GPU has no native ASTC sampling: decode to BC3 instead of RGBA8
 tex_vram_pressure = 80   # drop textures earlier, so less spills out of VRAM
 viewfmt = 1              # block-compressed views only: keeps the colour fix, leaves interface art alone
+cursor_heal = 1          # default: nudge the zoom when an overlay transition killed the cursor (fix 6)
 ```
 
 `astc_bc` matters on any GPU without `textureCompressionASTC_LDR`: FE3H's romfs
@@ -226,3 +266,21 @@ holds 12.4 GB of ASTC textures, and decoding them to RGBA8 inflates them 4x to
 30.0 fps mean, 1% low 26 to 27, no aborts over multi-hour sessions, commit
 6 to 8 GB, VRAM 2.0 GB of 5.4 GB, and a `pipeline-cache.bin` that removes the one
 long first-use stall (12.9 s of driver pipeline compilation on a new scene).
+
+## Verified: a full playthrough
+
+This tree was played from the prologue to the credits on the Azure Moon route,
+finishing on 2026-12-10, on the settings above with `FE3H_CURSOR_HEAL` at its
+default. No fix in this file was worked around to get there: every battle, every
+warp tile, every menu, and the ending all ran on the code as committed here.
+
+The binary that finished the run was built from this tree (plus the local
+diagnostic counters used while tracking down 6, which are not part of these
+commits) and hashed `38c9adecef54837c3573a1506ec43eab`; the trace build that
+found the cursor bug was `7a26a770ba5f892f5cf6dc827a56f5a2`.
+
+Two things to expect on a long run, neither of which blocks progress:
+
+- the cursor heal's zoom nudge, described in 6, once after each overlay page;
+- with `FE3H_CURSOR_HEAL=0`, the arrow has to be brought back by hand with `+`
+  after every menu.

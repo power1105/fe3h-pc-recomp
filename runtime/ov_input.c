@@ -80,6 +80,82 @@ static void ov_style_set(Cpu *c) {
     ret_x(c, v);
 }
 
+// CURSOR HEAL (2026-12-07, FE3H_CURSOR_HEAL, default on): the map cursor arrow is one guest-recorded 45-vertex strip,
+// and after an overlay page closes (victory conditions, a unit's menu, ...) the guest stops recording its pass
+// entirely - the arrow, and the tile frame with it, stay gone until the camera zoom changes. Nothing else brings it
+// back: moving the cursor, rotating the camera, selecting and cancelling a unit all leave it gone. So watch the arrow's
+// draws and, when they stop after a stretch of drawing, tap Plus then Minus (net zero zoom, a fraction of a second) so
+// the guest re-registers the pass. Never while the player is holding anything; one tap per gone stretch.
+extern uint32_t fe3h_cursor_arrow_hits(void);
+
+#define CH_PLUS (1ull << 10)   // libnx HidNpadButton_Plus
+#define CH_MINUS (1ull << 11)  // libnx HidNpadButton_Minus
+enum { CH_IDLE, CH_PLUS_ON, CH_GAP, CH_MINUS_ON, CH_COOL };
+static struct {
+    int on;               // -1 not read yet
+    uint64_t t;           // last sample, ms
+    uint32_t hits;        // arrow draws seen at the last sample
+    int present_ms, absent_ms, last_present_ms;
+    int phase;
+    uint64_t t_phase;
+    uint64_t nudges;
+} ch = {.on = -1};
+
+static int ch_idle(uint64_t buttons, int32_t lx, int32_t ly, int32_t rx, int32_t ry) {
+    return buttons == 0 && abs(lx) < 6000 && abs(ly) < 6000 && abs(rx) < 6000 && abs(ry) < 6000;
+}
+
+static void cursor_heal(uint64_t *buttons, int32_t lx, int32_t ly, int32_t rx, int32_t ry) {
+    if (ch.on < 0) ch.on = cfg_bool("FE3H_CURSOR_HEAL");
+    if (!ch.on) return;
+    uint64_t now = GetTickCount64();
+    if (!ch.t) { ch.t = now; ch.hits = fe3h_cursor_arrow_hits(); return; }
+    uint64_t el = now - ch.t;
+    if (el < 8) return;   // one sample a frame, however often the guest asks
+    ch.t = now;
+    uint32_t h = fe3h_cursor_arrow_hits();
+    int drew = h != ch.hits;
+    ch.hits = h;
+    int idle = ch_idle(*buttons, lx, ly, rx, ry);
+
+    if (ch.phase == CH_IDLE) {
+        if (drew) {
+            ch.present_ms += (int)el;
+            ch.absent_ms = 0;
+        } else {
+            if (ch.present_ms) ch.last_present_ms = ch.present_ms;
+            ch.present_ms = 0;
+            ch.absent_ms += (int)el;
+            if (ch.absent_ms >= 2500 && ch.last_present_ms >= 2000 && idle) {
+                ch.phase = CH_PLUS_ON;
+                ch.t_phase = now;
+                ch.nudges++;
+                rt_log("cursor heal: arrow gone %d ms after %d ms of drawing; tapping + then - (%llu)",
+                       ch.absent_ms, ch.last_present_ms, (unsigned long long)ch.nudges);
+            }
+        }
+        return;
+    }
+    if (!idle) { ch.phase = CH_IDLE; ch.absent_ms = 0; return; }   // the player took over, drop the nudge
+    el = now - ch.t_phase;
+    switch (ch.phase) {
+    case CH_PLUS_ON:
+        *buttons |= CH_PLUS;
+        if (el >= 120) { ch.phase = CH_GAP; ch.t_phase = now; }
+        break;
+    case CH_GAP:
+        if (el >= 250) { ch.phase = CH_MINUS_ON; ch.t_phase = now; }
+        break;
+    case CH_MINUS_ON:
+        *buttons |= CH_MINUS;
+        if (el >= 120) { ch.phase = CH_COOL; ch.t_phase = now; }
+        break;
+    default:
+        if (el >= 4000) { ch.phase = CH_IDLE; ch.present_ms = 0; ch.absent_ms = 0; ch.last_present_ms = 0; }
+        break;
+    }
+}
+
 // int GetNpadStates(<State> *out, int count, const NpadIdType &id): the newest state only. want: the style of the
 // overload, 0 for the Joy-Con overloads (never connected).
 static void npad_states(Cpu *c, uint32_t want) {
@@ -95,6 +171,7 @@ static void npad_states(Cpu *c, uint32_t want) {
     if (live) {
         s.attributes = ATTR_CONNECTED;
         input_poll(&s.buttons, &s.lx, &s.ly, &s.rx, &s.ry);
+        cursor_heal(&s.buttons, s.lx, s.ly, s.rx, s.ry);
     }
     *out = s;
     ret_x(c, 1);
