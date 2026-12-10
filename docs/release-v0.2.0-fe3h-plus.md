@@ -1,6 +1,8 @@
 # v0.2.0-fe3h-plus: the tree that played the game to the credits
 
-This is upstream `0.2.0` (`47ef991`) plus the eight commits of
+中文版见 [release-v0.2.0-fe3h-plus.zh.md](release-v0.2.0-fe3h-plus.zh.md).
+
+This is upstream `0.2.0` (`47ef991`) plus the nine commits of
 [#4](https://github.com/jaigner-hub/fe3h-pc-recomp/pull/4). It is not an official
 release: it is the state of the tree on which a full playthrough was finished,
 published so that the fixes are not stuck in an unmerged pull request.
